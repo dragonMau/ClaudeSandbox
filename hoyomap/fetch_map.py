@@ -74,50 +74,70 @@ def flatten_labels(tree: dict) -> dict[int, dict]:
     return out
 
 
+def dump_map(session: requests.Session, map_id: str, args) -> int:
+    """Скачивает одну карту в out/map_<id>/. Возвращает число пинов, -1 если карты нет."""
+    params = {"map_id": map_id, "app_sn": args.app_sn, "lang": args.lang}
+    out = args.out / f"map_{map_id}"
+    raw: dict[str, dict] = {}
+    for name, path in ENDPOINTS.items():
+        try:
+            raw[name] = get(session, path, params)
+        except RuntimeError as exc:  # retcode != 0 — обычно несуществующий map_id
+            print(f"  map_id={map_id}: {exc}", file=sys.stderr)
+            return -1
+        time.sleep(args.sleep)
+
+    out.mkdir(parents=True, exist_ok=True)
+    for name, data in raw.items():
+        (out / f"{name}.json").write_text(
+            json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+    labels = flatten_labels(raw["label_tree"])
+    points = raw["points"].get("point_list", [])
+    with (out / "points.csv").open("w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["map_id", "id", "label_id", "group", "label", "x", "y", "author", "ctime"])
+        for pt in points:
+            meta = labels.get(pt.get("label_id"), {})
+            w.writerow([
+                map_id,
+                pt.get("id"),
+                pt.get("label_id"),
+                meta.get("group", ""),
+                meta.get("label", ""),
+                pt.get("x_pos"),
+                pt.get("y_pos"),
+                pt.get("author_name", ""),
+                pt.get("ctime", ""),
+            ])
+    return len(points)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--map-id", default="2", help="2 = Тейват, другие id — подземелья/ивентовые карты")
+    ap.add_argument("--map-id", default="2",
+                    help="id через запятую (2 = Тейват), либо 'probe' — перебрать 1..40")
     ap.add_argument("--app-sn", default="ys_obc")
     ap.add_argument("--lang", default="ru-ru")
     ap.add_argument("--out", default="data", type=pathlib.Path)
     ap.add_argument("--sleep", type=float, default=1.0, help="пауза между запросами, сек")
     args = ap.parse_args()
 
-    params = {"map_id": args.map_id, "app_sn": args.app_sn, "lang": args.lang}
-    args.out.mkdir(parents=True, exist_ok=True)
+    ids = [str(i) for i in range(1, 41)] if args.map_id == "probe" \
+        else [s.strip() for s in args.map_id.split(",") if s.strip()]
 
     session = requests.Session()
-    raw: dict[str, dict] = {}
-    for name, path in ENDPOINTS.items():
-        print(f"-> {name}")
-        raw[name] = get(session, path, params)
-        (args.out / f"{name}.json").write_text(
-            json.dumps(raw[name], ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        time.sleep(args.sleep)
+    total = 0
+    for map_id in ids:
+        print(f"-> map_id={map_id}")
+        n = dump_map(session, map_id, args)
+        if n < 0:
+            continue
+        print(f"   пинов: {n}")
+        total += n
 
-    labels = flatten_labels(raw["label_tree"])
-    points = raw["points"].get("point_list", [])
-    csv_path = args.out / "points.csv"
-    with csv_path.open("w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["id", "label_id", "group", "label", "x", "y", "author", "ctime"])
-        for p in points:
-            meta = labels.get(p.get("label_id"), {})
-            w.writerow([
-                p.get("id"),
-                p.get("label_id"),
-                meta.get("group", ""),
-                meta.get("label", ""),
-                p.get("x_pos"),
-                p.get("y_pos"),
-                p.get("author_name", ""),
-                p.get("ctime", ""),
-            ])
-
-    print(f"\nПинов: {len(points)}; категорий: {len(labels)}")
-    print(f"CSV: {csv_path}")
-    print("Координаты — в пикселях карты; для игровых нужен origin/total_size из info.json.")
+    print(f"\nВсего пинов: {total}. Дальше: python count.py --data {args.out}")
     return 0
 
 
