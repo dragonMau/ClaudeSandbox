@@ -31,12 +31,28 @@ HEADERS = {
     "Accept": "application/json, text/plain, */*",
 }
 
+# Без этих трёх карта бесполезна.
 ENDPOINTS = {
     "info": "/info",                      # метаданные карты: тайлы, origin, размеры
     "label_tree": "/label/tree",          # дерево категорий пинов
     "points": "/point/list",              # сами пины
+}
+
+# А это с какого-то момента отдаётся только авторизованным (retcode -2004),
+# на подсчёт не влияет — если не пустили, просто пропускаем.
+OPTIONAL_ENDPOINTS = {
     "spot_kinds": "/spot_kind/get_spot_kinds",
 }
+
+MAP_NOT_FOUND = -2010   # «Содержимое не существует» — несуществующий map_id
+
+
+class ApiError(RuntimeError):
+    """retcode != 0 в теле ответа."""
+
+    def __init__(self, url: str, retcode: int, message: str) -> None:
+        super().__init__(f"{url}: retcode={retcode} {message!r}")
+        self.retcode = retcode
 
 
 def get(session: requests.Session, path: str, params: dict, retries: int = 4) -> dict:
@@ -51,7 +67,7 @@ def get(session: requests.Session, path: str, params: dict, retries: int = 4) ->
             payload = r.json()
             # API всегда отдаёт 200 + {"retcode": N}; ошибка живёт внутри тела.
             if payload.get("retcode") != 0:
-                raise RuntimeError(f"{url}: retcode={payload.get('retcode')} {payload.get('message')!r}")
+                raise ApiError(url, payload.get("retcode"), payload.get("message"))
             return payload["data"]
         except (requests.RequestException, ValueError) as exc:
             if attempt == retries:
@@ -82,9 +98,18 @@ def dump_map(session: requests.Session, map_id: str, args) -> int:
     for name, path in ENDPOINTS.items():
         try:
             raw[name] = get(session, path, params)
-        except RuntimeError as exc:  # retcode != 0 — обычно несуществующий map_id
+        except ApiError as exc:
             print(f"  map_id={map_id}: {exc}", file=sys.stderr)
-            return -1
+            # -2010 = карты нет, это норма при probe; всё остальное — реальная
+            # поломка, о ней надо кричать, а не тихо пропускать.
+            return -1 if exc.retcode == MAP_NOT_FOUND else -2
+        time.sleep(args.sleep)
+
+    for name, path in OPTIONAL_ENDPOINTS.items():
+        try:
+            raw[name] = get(session, path, params)
+        except ApiError as exc:
+            print(f"  map_id={map_id}: {name} пропущен ({exc})", file=sys.stderr)
         time.sleep(args.sleep)
 
     out.mkdir(parents=True, exist_ok=True)
@@ -129,15 +154,22 @@ def main() -> int:
 
     session = requests.Session()
     total = 0
+    failed: list[str] = []
     for map_id in ids:
         print(f"-> map_id={map_id}")
         n = dump_map(session, map_id, args)
+        if n == -2:
+            failed.append(map_id)
+            continue
         if n < 0:
             continue
         print(f"   пинов: {n}")
         total += n
 
     print(f"\nВсего пинов: {total}. Дальше: python count.py --data {args.out}")
+    if failed:
+        print(f"Карты с ошибками (не -2010): {', '.join(failed)}", file=sys.stderr)
+        return 1
     return 0
 
 
