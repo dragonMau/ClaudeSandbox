@@ -30,8 +30,9 @@ from collections import Counter, defaultdict
 # collect  — прочее одноразовое, что физически подбирается (окулусы, кристаллы,
 #            знаки-ключи, оружие/книги/рецепты из мира)
 # puzzle   — одноразовые взаимодействия: головоломки, испытания, механизмы.
-#            Награда за них — часто сундук, который уже посчитан в chest,
-#            поэтому puzzle в основную сумму не идёт (см. вывод).
+#            Награду за них (сундук) сообщество отдельным пином обычно НЕ
+#            ставит — проверено по координатам, см. RESULTS.md, — так что
+#            puzzle складывается с chest без двойного счёта.
 # respawn  — восстанавливается: руда, растения, монстры, рыба, животные
 # static   — не подбирается вообще: телепорты, метки, NPC, ориентиры
 # unknown  — не опознано
@@ -163,7 +164,8 @@ def main() -> int:
         buckets[cls][f'{r["group"]} / {r["label"] or r["group"]}'] += 1
         per_map[r["map_id"]][cls] += 1
 
-    show = list(TITLES) if args.show == "all" else [s.strip() for s in args.show.split(",")]
+    show = list(TITLES) if args.show == "all" else \
+        [s.strip() for s in args.show.split(",") if s.strip()]
     for cls in show:
         c = buckets.get(cls, Counter())
         print(f"\n=== {TITLES.get(cls, cls)}: {sum(c.values())} пинов, {len(c)} категорий ===")
@@ -182,12 +184,15 @@ def main() -> int:
     for cls in (CHEST, COLLECT, PUZZLE, RESPAWN, STATIC, UNKNOWN):
         print(f"  {TITLES[cls].split(' (')[0]:<40} {n[cls]:7d}")
     core = n[CHEST] + n[COLLECT]
-    print(f"\nОДНОРАЗОВЫХ ПОДБИРАЕМЫХ (сундуки + предметы): {core}")
-    print(f"  + одноразовые взаимодействия:               {core + n[PUZZLE]}")
-    print(f"  + если «не разобрано» тоже одноразовое:     {core + n[PUZZLE] + n[UNKNOWN]}")
-    print("\nПоправки: головоломка обычно ВЫДАЁТ сундук, который уже посчитан")
-    print("отдельным пином, — вторая строка завышена на величину пересечения.")
-    print("И это «сколько отмечено сообществом», а не «сколько есть в игре».")
+    print(f"\nПодбираемых одноразовых (сундуки + предметы):   {core}")
+    print(f"ВСЕГО ОДНОРАЗОВОГО (плюс взаимодействия):      {core + n[PUZZLE]}")
+    if n[UNKNOWN]:
+        print(f"  + если «не разобрано» тоже одноразовое:      "
+              f"{core + n[PUZZLE] + n[UNKNOWN]}")
+    print("\nСкладывать chest и puzzle можно: сундук-награду за головоломку")
+    print("сообщество отдельным пином почти не ставит (проверка по координатам")
+    print("в RESULTS.md — избытка сундуков рядом с головоломками нет).")
+    print("Но это «сколько отмечено сообществом», а не «сколько есть в игре».")
     return 0
 
 
